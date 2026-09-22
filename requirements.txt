@@ -10,3 +10,5 @@ seaborn == 0.13.2
 joblib == 1.5.2
 python-multipart == 0.0.20
 shap
+plotly==5.18.0
+requests==2.31.0

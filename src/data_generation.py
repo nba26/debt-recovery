@@ -425,6 +425,9 @@ def generate_ml_dataset(n):
 df_ml = generate_ml_dataset(N_CLIENTS)
 
 # Save
-df_ml.to_csv('dataset_bank_recovery.csv', index=False, encoding='utf-8-sig')
+from pathlib import Path
 
+out = Path(__file__).resolve().parent.parent / "data" / "dataset_bank_recovery.csv"
+out.parent.mkdir(parents=True, exist_ok=True)
+df_ml.to_csv(out, index=False)
 print("Dataset generated")

@@ -6,8 +6,10 @@ from sklearn.preprocessing import OneHotEncoder, RobustScaler, LabelEncoder
 from sklearn.impute import SimpleImputer
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier
 from xgboost import XGBClassifier
-from sklearn.metrics import roc_auc_score, precision_score, recall_score, f1_score, confusion_matrix, classification_report, ConfusionMatrixDisplay
+from sklearn.metrics import roc_auc_score, precision_score, recall_score, f1_score, fbeta_score, precision_recall_curve, confusion_matrix, classification_report, ConfusionMatrixDisplay
 import matplotlib.pyplot as plt
 import seaborn as sns
 import shap
@@ -20,11 +22,12 @@ np.random.seed(42)
 from sklearn.model_selection import StratifiedKFold
 
 # Best hyperparameters after GridSearchCV
+# min_child_weight re-checked with 5-fold CV: 10 gives a small but consistent gain over 5 (AUC, recall, precision)
 best_hyperparameters = {
     'classifier__colsample_bytree': 0.9,
     'classifier__learning_rate': 0.03,
     'classifier__max_depth': 4,
-    'classifier__min_child_weight': 5,
+    'classifier__min_child_weight': 10,
     'classifier__n_estimators': 200,
     'classifier__random_state': 42,
     'classifier__scale_pos_weight': 6.0,
@@ -78,12 +81,79 @@ class BankRecoveryModel:
             ('classifier', xgb.XGBClassifier(
                 objective='binary:logistic',
                 eval_metric='auc',
-                random_state=42,
-                use_label_encoder=False
+                random_state=42
             ))
         ])
 
         return pipeline
+
+
+    def compare_baselines(self, X_train, y_train, X_test, y_test, target_recall=0.70):
+        """Compare XGBoost against simple baselines (same preprocessing)"""
+
+        cols_to_drop = ['client_id', 'account_id']
+        cols_present = [col for col in cols_to_drop if col in X_train.columns]
+        if cols_present:
+            X_train = X_train.drop(cols_present, axis=1)
+            X_test = X_test.drop(cols_present, axis=1)
+
+        if self.numerical_features is None:
+            self.feature_names = X_train.columns.tolist()
+            self.numerical_features = [col for col in self.feature_names if col not in self.categorical_features]
+
+        xgb_params = {k.replace('classifier__', ''): v for k, v in best_hyperparameters.items()}
+
+        candidates = {
+            'logistic_regression': LogisticRegression(max_iter=2000, class_weight='balanced'),
+            'random_forest': RandomForestClassifier(n_estimators=300, min_samples_leaf=3,
+                                                    class_weight='balanced', random_state=42, n_jobs=-1),
+            'xgboost': xgb.XGBClassifier(objective='binary:logistic', eval_metric='auc', **xgb_params)
+        }
+
+        print("\n" + "="*70)
+        print(f"Baseline comparison (threshold set so each model reaches recall ~ {target_recall:.0%})")
+        print("="*70)
+        print(f"{'Model':<22}{'AUC':>8}{'Thr':>7}{'Recall':>9}{'Precision':>11}{'F1':>7}{'F2':>7}")
+
+        results = {}
+        for name, clf in candidates.items():
+            pipeline = self._build_pipeline()
+            pipeline.set_params(classifier=clf)
+            pipeline.fit(X_train, y_train)
+            y_proba = pipeline.predict_proba(X_test)[:, 1]
+
+            # same recall for everyone, then see who pays the least in precision
+            precisions, recalls, thresholds = precision_recall_curve(y_test, y_proba)
+            idx = np.argmin(np.abs(recalls[:-1] - target_recall))
+            thr = float(thresholds[idx])
+            y_pred = (y_proba >= thr).astype(int)
+
+            results[name] = {
+                'auc_roc': roc_auc_score(y_test, y_proba),
+                'threshold': thr,
+                'recall': recall_score(y_test, y_pred),
+                'precision': precision_score(y_test, y_pred),
+                'f1_score': f1_score(y_test, y_pred),
+                'f2_score': fbeta_score(y_test, y_pred, beta=2)
+            }
+            r = results[name]
+            print(f"{name:<22}{r['auc_roc']:>8.4f}{r['threshold']:>7.2f}{r['recall']:>9.3f}"
+                  f"{r['precision']:>11.3f}{r['f1_score']:>7.3f}{r['f2_score']:>7.3f}")
+
+            try:
+                mlflow.set_tracking_uri("http://localhost:5001")
+                mlflow.set_experiment("bank_recovery")
+                with mlflow.start_run(run_name=f"baseline_{name}"):
+                    mlflow.log_param("model", name)
+                    mlflow.log_param("target_recall", target_recall)
+                    mlflow.log_metrics(r)
+            except Exception as e:
+                print(f"MLflow logging skipped: {e}")
+
+        best_model = max(results, key=lambda m: results[m]['f2_score'])
+        print(f"\nBest model on F2 (recall weighted): {best_model}")
+
+        return results
 
 
     def train(self, X_train, y_train, X_test, y_test, skip_gridsearch=True):
@@ -179,20 +249,30 @@ class BankRecoveryModel:
         f1 = f1_score(y_test, self.y_pred)
         
         # MLflow tracking
-        mlflow.set_tracking_uri("http://localhost:5001")
-        mlflow.set_experiment("bank_recovery")
-        
-        with mlflow.start_run(run_name="xgboost_baseline_skip_gridsearch"):
-            mlflow.log_params(best_hyperparameters)
-            mlflow.log_param("optimal_default_threshold", optimal_default_threshold)
-            mlflow.log_param("skip_gridsearch", skip_gridsearch)
-            
-            mlflow.log_metric("auc_roc", auc_score)
-            mlflow.log_metric("recall", recall)
-            mlflow.log_metric("precision", precision)
-            mlflow.log_metric("f1_score", f1)
-            
-            mlflow.sklearn.log_model(self.pipeline, "recovery_model")
+        try:
+            mlflow.set_tracking_uri("http://localhost:5001")
+            mlflow.set_experiment("bank_recovery")
+
+            with mlflow.start_run(run_name="xgboost_baseline_skip_gridsearch"):
+                mlflow.log_params(best_hyperparameters)
+                mlflow.log_param("optimal_default_threshold", optimal_default_threshold)
+                mlflow.log_param("skip_gridsearch", skip_gridsearch)
+
+                mlflow.log_metric("auc_roc", auc_score)
+                mlflow.log_metric("recall", recall)
+                mlflow.log_metric("precision", precision)
+                mlflow.log_metric("f1_score", f1)
+
+                mlflow.sklearn.log_model(
+                    self.pipeline,
+                    name="recovery_model",
+                    skops_trusted_types=[
+                        "xgboost.core.Booster",
+                        "xgboost.sklearn.XGBClassifier",
+                    ],
+                )
+        except Exception as e:
+            print(f"MLflow logging skipped: {e}")
         
 
         print(f"\nMetrics:")
@@ -520,6 +600,10 @@ if __name__ == "__main__":
 
     model = BankRecoveryModel()
     model.categorical_features = ['collateral_type', 'business_sector']
+
+    # ── Baseline comparison (sanity check before training the final model) ──
+    model.compare_baselines(X_train, y_train, X_test, y_test)
+
     model.train(X_train, y_train, X_test, y_test, skip_gridsearch=True)
 
     # prediction test on a few clients

@@ -3,6 +3,21 @@ venv/
 .env
 .venv/
 
+# ── Secrets / credentials / local config ───────────────────────────────
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+credentials.yaml
+secrets.json
+secrets.yaml
+*.secret
+config.local.*
+settings.local.*
+
 # ── Python ─────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
@@ -16,7 +31,6 @@ __pycache__/
 htmlcov/
 
 # ── ML model artefacts ─────────────────────────────────────────────────
-# Keep recovery_model.pkl out of git — regenerate by running bank_recovery_model.py
 recovery_model.pkl
 
 # ── MLflow ─────────────────────────────────────────────────────────────
@@ -24,8 +38,10 @@ mlflow.db
 mlflow_data/
 mlartifacts/
 
+# ── Matplotlib cache ───────────────────────────────────────────────────
+.mplconfig/
+
 # ── Data ───────────────────────────────────────────────────────────────
-# Large dataset — regenerate by running data_generation.py
 data/dataset_bank_recovery.csv
 
 # ── OS / editor ────────────────────────────────────────────────────────
