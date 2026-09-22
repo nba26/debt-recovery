@@ -1,5 +1,21 @@
 # Bank Recovery API I-SIB - Documentation
 
+## Screenshots
+
+**Streamlit home** — model overview and key features
+
+![Home](assets/home.png)
+
+**Single client prediction** — deterioration risk, projected delay, financial impact
+
+![Prediction](assets/prediction.png)
+
+**FastAPI docs** — auto-generated Swagger UI for the REST API
+
+![API docs](assets/api_docs.png)
+
+---
+
 ## Project Structure
 
 ```
