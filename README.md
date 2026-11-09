@@ -1,375 +1,167 @@
-# Bank Recovery API I-SIB - Documentation
+# Debt-Recovery Risk Scoring for BCEAO Banks
 
-## Screenshots
+[![CI](https://github.com/nba26/debt-recovery/actions/workflows/ci.yml/badge.svg)](https://github.com/nba26/debt-recovery/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 
-**Streamlit home** — model overview and key features
+**Which overdue borrowers should a West African bank call this week, and is each call worth it?**
+
+This project scores a retail loan book for default risk and maps every client to the BCEAO regulatory classes. It computes the provision to set, then recommends a recovery action only when the expected saving beats the cost of acting. On a 1,000-client test portfolio, that rule costs **58% less than contacting everyone** and 20% less than the best fixed probability cut-off.
+
+> **Live demo:** _add your Streamlit Cloud link here_ · **API docs:** _add your Render link here_ (see [deployment](docs/deployment.md))
 
 ![Home](assets/home.png)
 
-**Single client prediction** — deterioration risk, projected delay, financial impact
+---
 
-![Prediction](assets/prediction.png)
+## The problem
 
-**FastAPI docs** — auto-generated Swagger UI for the REST API
+UEMOA banks must classify loans by days overdue (PERFORMING → WATCH_LIST → SUBSTANDARD → DOUBTFUL → LOSS) and provision 1% to 100% of the balance accordingly. Collections teams are small, so the practical question is not "who might default?" but **"where does an intervention today save more than it costs?"**
+
+A 5-million-FCFA loan with a 10% default risk and a 200,000-FCFA loan with a 40% risk need very different treatment. A single probability threshold can't express that.
+
+## What it does
+
+| | |
+|---|---|
+| **Calibrated default probability** | XGBoost + Platt scaling on a held-out split, so 30% really means about 30%. Brier score 0.101 → 0.077. |
+| **Cost-based decision** | Flag when `P(default) × balance × 10% > 75,000 FCFA`. Every client gets their own break-even probability. |
+| **Per-client explanation** | Top 5 SHAP contributions in every API response. |
+| **BCEAO rules** | Current and 30-day projected class, provision, recoverable amount, recovery strategy and channel. |
+| **Monitoring** | Population Stability Index (PSI) drift report against a training profile stored inside the model file. |
+
+![Single client assessment](assets/single_client.png)
+
+## Results
+
+Held-out test set, 1,000 clients ([full model card](docs/model_card.md)):
+
+| ROC AUC | Best possible AUC on this data | Recall | Precision | Clients contacted |
+|---|---|---|---|---|
+| 0.893 | 0.894 | 79% | 45% | 27% |
+
+**Business impact** (interventions + losses on missed defaults, FCFA):
+
+| Policy | Total cost |
+|---|---|
+| Contact no one | 148.1M |
+| Contact everyone | 75.0M |
+| Best single probability threshold (0.03) | 39.6M |
+| **Expected-value rule (production)** | **31.7M** |
+
+The expected-value rule also wins in all 12 scenarios of a sensitivity grid (intervention cost 25k to 300k FCFA, saved share 5% to 15%).
+
+![Cost of decision policies](assets/decision_cost.png)
+
+**On real data.** The same pipeline on the 30,000-client [Taiwan credit default dataset](https://www.openml.org/d/42477) reaches a CV AUC of 0.784. XGBoost beats logistic regression there (0.784 vs. 0.724), while on the simulated data they tie (0.921 vs. 0.924). Calibration cuts the Brier score from 0.180 to 0.136, and recall is the same for women and men (54.0% vs. 53.8%) with sex excluded from the features.
+
+## Key decisions
+
+- **Expected value over a threshold.** The cost-optimal global threshold swings from 0.02 to 0.66 as the cost assumptions change. The per-client rule is stable and explainable to a credit officer ("acting pays off above 6% for this balance").
+- **Calibrate before deciding.** `scale_pos_weight=6` makes raw XGBoost scores too high. Expected-value maths needs real probabilities, so a sigmoid calibrator is fit on data the trees never saw.
+- **Measure the ceiling.** The generator writes each client's true default probability. Scoring with it gives an AUC of 0.894 and the model reaches 0.893, so more tuning would be wasted effort.
+- **Check for leakage instead of assuming.** No single feature reproduces the label. Retraining without the five delinquency-state features costs only 0.005 AUC.
+- **Age adds nothing.** Retraining without `age` gives the same AUC (0.894). The recommendation is to drop it in production; it is kept in v2.0.0 so the ablation stays reproducible.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    gen[data_generation.py<br/>simulated portfolio] --> train[train.py<br/>CV · calibration · cost analysis]
+    taiwan[(OpenML 42477<br/>Taiwan credit)] --> bench[benchmarks/taiwan_credit.py]
+    train --> model[(models/recovery_model.joblib<br/>pipeline + calibrator + drift profile)]
+    train --> reports[(reports/<br/>metrics.json · figures)]
+    model --> api[FastAPI<br/>/predict · /predict/batch]
+    api --> rules[business_rules.py<br/>BCEAO class · provision · strategy]
+    api --> ui[Streamlit app]
+    model -. fallback when API is down .-> ui
+    reports --> ui
+    model --> drift[monitoring.py<br/>PSI drift report]
+```
+
+```
+src/bank_recovery/
+  config.py           paths, features, BCEAO tables, cost assumptions (env-overridable)
+  data_generation.py  simulated BCEAO/UEMOA portfolio
+  model.py            pipeline, calibration, expected-value flagging, SHAP explanations
+  business_rules.py   classification, provisions, recovery rate, strategy
+  evaluation.py       metrics, policy costs, CV comparison, leakage and group checks
+  train.py            end-to-end training; writes the model and reports/
+  figures.py          ROC/PR, calibration, cost curve, confusion matrix, SHAP, groups
+  monitoring.py       PSI drift report (CLI: bank-recovery-drift)
+  schemas.py, api.py  FastAPI service
+app/                  Streamlit multipage app (Home + 5 pages)
+benchmarks/           real-data benchmark
+tests/                112 tests: business rules, model, API, Streamlit pages
+```
+
+## Quick start
+
+With Docker (the model is trained during the build):
+
+```bash
+docker compose up --build
+# API  → http://localhost:8000/docs
+# App  → http://localhost:8501
+```
+
+Locally (Python 3.12+):
+
+```bash
+python -m venv venv && source venv/bin/activate
+make install
+make train          # data + CV comparison + calibrated model + reports/figures
+make serve          # API on :8000
+make app            # Streamlit on :8501 (in another terminal)
+```
+
+Other targets: `make test`, `make lint`, `make typecheck`, `make benchmark`, `make drift`, `make help`.
+
+## API
+
+```bash
+curl -s -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d @- <<'EOF' | jq '{deterioration_probability, break_even_probability, flagged_for_action, strategy}'
+{"age": 35, "seniority_months": 36, "monthly_income": 800000, "num_dependents": 2,
+ "num_active_loans": 2, "total_loans_amount": 15000000, "remaining_balance": 5000000,
+ "debt_ratio": 0.35, "main_account_balance": 150000, "num_accounts": 2,
+ "transactions_3months": 45, "avg_transaction_amount": 75000, "overdrafts_6months": 0,
+ "avg_loan_duration_months": 48, "avg_interest_rate": 0.08, "total_installments": 96,
+ "paid_installments": 60, "unpaid_installments": 36, "days_since_last_payment": 45,
+ "on_time_payment_rate": 0.85, "consecutive_delays": 1, "max_historical_delay_days": 60,
+ "credit_requests_12months": 1, "credit_utilization_rate": 0.65, "payment_incidents": 0,
+ "collateral_type": "GUARANTEE", "business_sector": "PUBLIC_SECTOR"}
+EOF
+```
+
+```json
+{
+  "deterioration_probability": 0.0218,
+  "break_even_probability": 0.15,
+  "flagged_for_action": false,
+  "strategy": "Active Monitoring"
+}
+```
+
+Batch scoring (up to 500 clients), an optional API key, rate limiting and all response fields are covered in the [API reference](docs/api.md).
 
 ![API docs](assets/api_docs.png)
 
----
+## Limitations
 
-## Project Structure
+- **The development data is simulated.** Defaults depend only on a hidden risk segment, collateral and sector, so the 0.89 AUC says more about the generator than about real borrowers. The Taiwan benchmark is the honest real-world number; a bank would retrain on its own history.
+- **Interest rate is a pricing proxy.** `avg_interest_rate` is often the strongest driver of an individual score. In practice rates are set from an earlier risk assessment, so this feature partly encodes a previous model.
+- **The 30-day projection and recovery rates are heuristics** written from domain rules, not models fit to observed recoveries.
+- **Cost assumptions are illustrative.** 75,000 FCFA per intervention and 10% of the balance saved are environment variables, and the sensitivity grid shows how results move.
+- **Age** is a sensitive attribute; see [fairness](docs/model_card.md#fairness).
 
-```
-bank-recovery/
-├── src/
-│   ├── bank_recovery_api.py       # Main FastAPI API
-│   ├── interface.py               # Streamlit demo interface
-│   ├── bank_recovery_model.py     # Business logic and ML model
-│   └── data_generation.py         # Simulated BCEAO/UEMOA dataset
-├── tests/
-│   └── test_bank_recovery_model.py
-├── data/
-│   └── dataset_bank_recovery.csv  # Generated locally (gitignored)
-├── recovery_model.pkl             # Saved ML pipeline (generated locally)
-├── requirements.txt               # Python dependencies
-├── Dockerfile                     # Docker configuration
-├── docker-compose.yml             # MLflow tracking server
-└── README.md
-```
+## Documentation
+
+- [Model card](docs/model_card.md): data, training, metrics, calibration, decision rule, leakage, fairness, limitations
+- [Data dictionary](docs/data_dictionary.md): every column and how the data is generated
+- [API reference](docs/api.md): endpoints, configuration, request and response
+- [Deployment](docs/deployment.md): Streamlit Community Cloud, Render, any container host
 
 ---
 
-
-
-## File Descriptions
-
-
-
-### 1. `src/bank_recovery_api.py`
-
-**Role**: FastAPI REST API for ML predictions in production
-
-**Endpoints**:
-
-- `GET /` — Welcome message
-- `GET /health` — API and model health check
-- `POST /predict` — Predict risk for 1 client
-- `POST /predict/batch` — Predict risk for up to 100 clients
-- `GET /classifications` — BCEAO classification reference
-- `GET /sectors` — List of business sectors
-- `GET /collaterals` — Supported collateral types
-
-**Usage**:
-
-```bash
-PYTHONPATH=src python3 src/bank_recovery_api.py
-# Available at http://localhost:8000
-# Swagger docs: http://localhost:8000/docs
-```
-
----
-
-
-
-### 2. `src/interface.py`
-
-**Role**: Streamlit web interface for demo and testing
-
-**Pages**:
-
-- **Single Client Prediction** — Form for 1 client
-- **Batch Analysis** — Upload CSV for batch analysis
-- **Decision Process** — Model decision flow
-- **Statistics** — Visualizations and metrics
-- **About** — Project description
-
-The interface calls the API (`http://localhost:8000`), so the API must be running.
-
-**Usage**:
-
-```bash
-streamlit run src/interface.py
-# Available at http://localhost:8501
-```
-
----
-
-
-
-### 3. `src/bank_recovery_model.py`
-
-**Role**: ML business logic — main model class
-
-**Class** `BankRecoveryModel`:
-
-- Data preprocessing (encoding, scaling)
-- Baseline comparison (logistic regression, random forest, XGBoost)
-- XGBoost training (GridSearchCV already run once; best params are hardcoded)
-- Default probability prediction
-- BCEAO classification (5 categories by delay days)
-- Recovery strategy recommendations
-- Provision and recoverable amount calculation
-
-Recall is the priority metric (missing a default is more costly than a false alarm). Precision is therefore lower by design.
-
-**Main methods**:
-
-- `compare_baselines(X_train, y_train, X_test, y_test)` — Same recall target (~70%) for each model
-- `train(X, y)` — Train the XGBoost model (`skip_gridsearch=True` by default)
-- `predict_recovery(client_df)` — Predict and classify
-- `_classify_by_delay(days_late)` — Map BCEAO category
-- `_determine_strategy(...)` — Recovery strategy
-
-**Pipeline architecture**:
-
-```
-Raw data
-    ↓
-[ColumnTransformer]
-├─ Numerical : RobustScaler
-└─ Categorical : OneHotEncoder
-    ↓
-[XGBoost Classifier]
-    ↓
-Default probability (0–1)
-    ↓
-[BCEAO business logic]
-    ↓
-Classification + Recommendations
-```
-
-**Training**:
-
-```bash
-PYTHONPATH=src python3 src/bank_recovery_model.py
-```
-
-GridSearchCV is off on purpose. It was run once, the best hyperparameters were saved in `best_hyperparameters`, then turned off so a full search is not repeated every run. `min_child_weight` was later bumped from 5 to 10 after a 5-fold CV check.
-
----
-
-
-
-### 4. `recovery_model.pkl`
-
-**Role**: Saved ML pipeline (trained model)
-
-Generated by running `src/bank_recovery_model.py`. Not committed.
-
-**Contents**:
-
-- Full sklearn pipeline (preprocessing + XGBoost)
-- Feature names list
-- Categorical and numerical feature lists
-
-**Loading**:
-
-```python
-import joblib
-data = joblib.load("recovery_model.pkl")
-pipeline = data["pipeline"]
-feature_names = data["feature_names"]
-predictions = pipeline.predict(X_test)
-```
-
-**Performance** (test set, 1,000 clients, threshold 0.60):
-
-
-| Metric    | Value |
-| --------- | ----- |
-| Recall    | 71.2% |
-| Precision | 54.0% |
-| F1-Score  | 61.4% |
-| AUC-ROC   | 0.891 |
-
-
-Trained on 5,000 simulated clients (80/20 stratified split).
-
-**Baseline comparison** (same ~70% recall, then precision compared):
-
-
-| Model               | AUC   | Precision | F2    |
-| ------------------- | ----- | --------- | ----- |
-| Logistic regression | 0.891 | 0.530     | 0.657 |
-| Random forest       | 0.888 | 0.507     | 0.650 |
-| XGBoost             | 0.891 | 0.543     | 0.661 |
-
-
-XGBoost is the model used in production.
-
----
-
-
-
-### 5. `data/dataset_bank_recovery.csv`
-
-**Role**: Simulated BCEAO/UEMOA dataset for development
-
-Generated by `src/data_generation.py`. Not committed.
-
-**Contents**: 5,000 simulated retail clients, 28 features + 1 target
-
-**Columns**:
-
-
-| Column                      | Description                                                                                                          |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `client_id`                 | Unique client identifier                                                                                             |
-| `account_id`                | Account identifier                                                                                                   |
-| `age`                       | Client age                                                                                                           |
-| `seniority_months`          | Banking seniority (months)                                                                                           |
-| `monthly_income`            | Monthly income (FCFA)                                                                                                |
-| `num_dependents`            | Number of dependents                                                                                                 |
-| `num_active_loans`          | Number of active loans                                                                                               |
-| `total_loans_amount`        | Total loan amount (FCFA)                                                                                             |
-| `remaining_balance`         | Remaining balance due (FCFA)                                                                                         |
-| `debt_ratio`                | Debt-to-income ratio                                                                                                 |
-| `main_account_balance`      | Main account balance (FCFA)                                                                                          |
-| `num_accounts`              | Number of bank accounts                                                                                              |
-| `transactions_3months`      | Transactions in last 3 months                                                                                        |
-| `avg_transaction_amount`    | Average transaction amount (FCFA)                                                                                    |
-| `overdrafts_6months`        | Overdrafts in last 6 months                                                                                          |
-| `avg_loan_duration_months`  | Average loan duration (months)                                                                                       |
-| `avg_interest_rate`         | Average interest rate                                                                                                |
-| `total_installments`        | Total number of installments                                                                                         |
-| `paid_installments`         | Number of paid installments                                                                                          |
-| `unpaid_installments`       | Number of unpaid installments                                                                                        |
-| `days_since_last_payment`   | Days since last payment                                                                                              |
-| `on_time_payment_rate`      | On-time payment rate (0–1)                                                                                           |
-| `consecutive_delays`        | Number of consecutive delays                                                                                         |
-| `max_historical_delay_days` | Maximum historical delay (days)                                                                                      |
-| `credit_requests_12months`  | Credit requests in last 12 months                                                                                    |
-| `credit_utilization_rate`   | Credit utilization rate (0–1+)                                                                                       |
-| `payment_incidents`         | Number of payment incidents                                                                                          |
-| `collateral_type`           | MORTGAGE, GUARANTEE, PLEDGE, NONE                                                                                    |
-| `business_sector`           | PUBLIC_SECTOR, REGULATED_SECTOR, INDUSTRY, TELECOMS, SERVICES, TRADE, CONSTRUCTION, TRANSPORT, AGRICULTURE, INFORMAL |
-| `PAYMENT_DEFAULT`           | Target: 0 (no default) or 1 (default)                                                                                |
-
-
----
-
-
-
-## Quick Start
-
-
-
-### Option 1 — Local
-
-```bash
-# 1. Install dependencies
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-pip install streamlit mlflow pytest   # demo UI, tracking, tests
-
-# 2. Generate dataset (if missing)
-python3 src/data_generation.py
-mkdir -p data
-mv dataset_bank_recovery.csv data/dataset_bank_recovery.csv
-
-# 3. Train model (writes recovery_model.pkl)
-PYTHONPATH=src python3 src/bank_recovery_model.py
-
-# 4. Start API
-PYTHONPATH=src python3 src/bank_recovery_api.py
-# → API available at http://localhost:8000
-
-# 5. (Optional) Start interface
-streamlit run src/interface.py
-# → Interface available at http://localhost:8501
-```
-
-MLflow (optional, used during training):
-
-```bash
-mlflow server --host 127.0.0.1 --port 5001 --backend-store-uri sqlite:///mlflow.db
-```
-
-
-
-### Option 2 — Docker
-
-```bash
-# 1. Build image
-docker build -t bank-recovery-api:1.0.0 .
-
-# 2. Run container
-docker run -d -p 8000:8000 --name bank-recovery-api bank-recovery-api:1.0.0
-
-# 3. Check logs
-docker logs bank-recovery-api
-
-# 4. Test API
-curl http://localhost:8000/health
-```
-
----
-
-
-
-## API Usage Example
-
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "age": 35,
-    "seniority_months": 36,
-    "monthly_income": 800000,
-    "num_dependents": 2,
-    "num_active_loans": 2,
-    "total_loans_amount": 15000000,
-    "remaining_balance": 5000000,
-    "debt_ratio": 0.35,
-    "main_account_balance": 150000,
-    "num_accounts": 2,
-    "transactions_3months": 45,
-    "avg_transaction_amount": 75000,
-    "overdrafts_6months": 0,
-    "avg_loan_duration_months": 48,
-    "avg_interest_rate": 0.08,
-    "total_installments": 96,
-    "paid_installments": 60,
-    "unpaid_installments": 36,
-    "days_since_last_payment": 45,
-    "on_time_payment_rate": 0.85,
-    "consecutive_delays": 1,
-    "max_historical_delay_days": 60,
-    "credit_requests_12months": 1,
-    "credit_utilization_rate": 0.65,
-    "payment_incidents": 0,
-    "collateral_type": "GUARANTEE",
-    "business_sector": "PUBLIC_SECTOR"
-  }'
-```
-
----
-
-
-
-## BCEAO Classifications
-
-
-| Class       | Delay (days) | Provision rate |
-| ----------- | ------------ | -------------- |
-| PERFORMING  | 0–30         | 1%             |
-| WATCH_LIST  | 31–90        | 20%            |
-| SUBSTANDARD | 91–180       | 50%            |
-| DOUBTFUL    | 181–360      | 75%            |
-| LOSS        | > 360        | 100%           |
-
-
----
-
-
-
-## Tests
-
-```bash
-PYTHONPATH=src python3 -m pytest tests/ -v
-```
-
----
-
-**Version**: 1.0.0
-**Author**: Ndeye BA
+Ndeye Ba · v2.0.0

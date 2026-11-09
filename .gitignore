@@ -29,9 +29,16 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
 
-# ── ML model artefacts ─────────────────────────────────────────────────
+# ── ML model artefacts (rebuilt by `make train`; reports/ stays committed) ──
 recovery_model.pkl
+models/
+*.joblib
 
 # ── MLflow ─────────────────────────────────────────────────────────────
 mlflow.db
@@ -43,6 +50,7 @@ mlartifacts/
 
 # ── Data ───────────────────────────────────────────────────────────────
 data/dataset_bank_recovery.csv
+data/openml/
 
 # ── OS / editor ────────────────────────────────────────────────────────
 .DS_Store

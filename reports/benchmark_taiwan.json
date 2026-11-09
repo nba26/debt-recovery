@@ -1,0 +1,63 @@
+{
+  "dataset": {
+    "name": "Default of Credit Card Clients (UCI / OpenML 42477)",
+    "rows": 30000,
+    "default_rate": 0.2212
+  },
+  "cv_comparison": [
+    {
+      "model": "logistic_regression",
+      "auc_roc_mean": 0.7237874708716033,
+      "auc_roc_std": 0.0055489928887179464,
+      "pr_auc_mean": 0.5018182313747561,
+      "pr_auc_std": 0.00920388721685697,
+      "precision_at_70_recall_mean": 0.3292353089162622,
+      "precision_at_70_recall_std": 0.00784742195509418
+    },
+    {
+      "model": "random_forest",
+      "auc_roc_mean": 0.7797707104976366,
+      "auc_roc_std": 0.007329182771598884,
+      "pr_auc_mean": 0.5545663619767873,
+      "pr_auc_std": 0.00949648504415293,
+      "precision_at_70_recall_mean": 0.4087456837578304,
+      "precision_at_70_recall_std": 0.012637229247655113
+    },
+    {
+      "model": "xgboost",
+      "auc_roc_mean": 0.7837503118036034,
+      "auc_roc_std": 0.006487400449244155,
+      "pr_auc_mean": 0.5590745587381791,
+      "pr_auc_std": 0.006414566567664452,
+      "precision_at_70_recall_mean": 0.4185270419674951,
+      "precision_at_70_recall_std": 0.016469736314801486
+    }
+  ],
+  "calibration": {
+    "brier_raw_xgboost": 0.18031693994998932,
+    "brier_calibrated": 0.13593484264992137
+  },
+  "fairness_by_sex": {
+    "threshold": 0.31344137311844933,
+    "groups": [
+      {
+        "group": "female",
+        "n": 3598,
+        "default_rate": 0.21289605336297943,
+        "flag_rate": 0.20789327404113397,
+        "recall": 0.5404699738903395,
+        "precision": 0.553475935828877,
+        "mean_predicted": 0.21897321139533427
+      },
+      {
+        "group": "male",
+        "n": 2402,
+        "default_rate": 0.23355537052456288,
+        "flag_rate": 0.24104912572855952,
+        "recall": 0.5383244206773619,
+        "precision": 0.5215889464594128,
+        "mean_predicted": 0.22940837066602418
+      }
+    ]
+  }
+}

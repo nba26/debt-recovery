@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bank-recovery"
+version = "2.0.0"
+description = "Debt-recovery risk scoring for BCEAO / UEMOA retail banks: calibrated XGBoost, cost-based decisions, FastAPI + Streamlit"
+readme = "README.md"
+authors = [{ name = "Ndeye Ba" }]
+requires-python = ">=3.12"
+# Exact, tested pins live in requirements*.txt
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic>=2.7",
+    "scikit-learn>=1.6",
+    "xgboost>=2.1",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "joblib>=1.4",
+]
+
+[project.optional-dependencies]
+app = ["streamlit>=1.40", "plotly>=5.20", "requests>=2.31"]
+train = ["matplotlib>=3.8", "shap>=0.45"]
+tracking = ["mlflow>=2.15"]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6", "mypy>=1.10", "pandas-stubs", "types-requests"]
+
+[project.scripts]
+bank-recovery-train = "bank_recovery.train:main"
+bank-recovery-api = "bank_recovery.api:main"
+bank-recovery-drift = "bank_recovery.monitoring:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Security"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bank_recovery", "ui"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/bank_recovery/data_generation.py" = ["SIM114"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/bank_recovery"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true
