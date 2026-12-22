@@ -9,6 +9,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+# Shared hosts report every core of the machine but grant only a small share of them.
+# Must be set before XGBoost loads, or training there can stall on too many threads.
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+
 import pandas as pd
 import plotly.graph_objects as go
 import requests
@@ -87,7 +91,7 @@ def setup_page(title: str) -> None:
         if api_available():
             st.success(f"Connected to API at {API_URL}")
         else:
-            st.info("API not reachable: scoring with the bundled model in-process.")
+            st.info("Scoring with the built-in model.")
         st.markdown("#### BCEAO classification")
         st.dataframe(
             pd.DataFrame(
