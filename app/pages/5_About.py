@@ -10,8 +10,8 @@ with c1:
     st.markdown(
         """
 #### Project
-Machine-learning platform for retail debt recovery, built during a 3-month internship at **I-SIB** (2025)
-and extended afterwards.
+Machine-learning platform for retail debt recovery, started during an internship at **Innov4Africa**
+(Sep-Dec 2025) for I-SIB, the banking platform the company was building, and extended afterwards.
 
 **Author:** Ndeye Ba
 

@@ -7,7 +7,7 @@
 
 This project scores a retail loan book for default risk and maps every client to the BCEAO regulatory classes. It computes the provision to set, then recommends a recovery action only when the expected saving beats the cost of acting. On a 1,000-client test portfolio, that rule costs **58% less than contacting everyone** and 20% less than the best fixed probability cut-off.
 
-> **Live demo:** _add your Streamlit Cloud link here_ · **API docs:** _add your Render link here_ (see [deployment](docs/deployment.md))
+**Background:** I started this project as a Machine Learning Intern at **Innov4Africa** (Sep-Dec 2025), for I-SIB, the banking platform the company was building. I have extended it since. All portfolio data is simulated; no bank or client data is used. The first version reached 0.891 ROC AUC and 71% recall; the results below are from the current version.
 
 ![Home](assets/home.png)
 
