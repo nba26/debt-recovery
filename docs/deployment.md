@@ -1,6 +1,6 @@
 # Deployment
 
-Two free-tier options give a public demo link for the README. Both build from a fresh clone; no model file needs to be committed.
+Two free-tier options give a public demo link for the README. Both build from a fresh clone. The trained model is committed so the Streamlit app starts quickly.
 
 ## Streamlit app: Streamlit Community Cloud
 
@@ -16,7 +16,7 @@ Two free-tier options give a public demo link for the README. Both build from a 
    API_KEY = "..."   # only if the API has one
    ```
 
-Without `API_URL`, or if the API is unreachable, the app scores in-process. If no model file exists it generates the data and trains one in fast mode on first load (under a minute), without overwriting the committed reports. The sidebar shows which backend is in use.
+Without `API_URL`, or if the API is unreachable, the app scores in-process. If the model file is missing it generates the data and trains one in fast mode on first load (under a minute), without overwriting the committed reports. The sidebar shows which backend is in use.
 
 ## API: Render
 

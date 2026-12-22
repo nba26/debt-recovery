@@ -35,10 +35,11 @@ htmlcov/
 build/
 dist/
 
-# ── ML model artefacts (rebuilt by `make train`; reports/ stays committed) ──
+# ── ML model artefacts (rebuilt by `make train`; the released model and reports/ stay committed) ──
 recovery_model.pkl
-models/
+models/*
 *.joblib
+!models/recovery_model.joblib
 
 # ── MLflow ─────────────────────────────────────────────────────────────
 mlflow.db
